@@ -44,12 +44,31 @@ jobs:
           [ "$no_auth" = 401 ] || { echo "::error::ttyd served the page without a password"; exit 1; }
           [ "$with_auth" = 200 ] || { echo "::error::ttyd refused the right password"; exit 1; }
 
-      - name: Check the CLI and the user
+      - name: Check the CLI, the tools and the user
         run: |
           docker exec smoke claude --version
           docker exec smoke tmux -V
+          for tool in "gh --version" "kubectl version --client" "helm version" \
+                      "terraform version" "yq --version" "uv --version" "uvx --version" \
+                      "jq --version" "rg --version" "fd --version" "dig -v"; do
+            docker exec smoke sh -c "$tool" >/dev/null 2>&1 \
+              || { echo "::error::'$tool' failed in the image"; exit 1; }
+            echo "ok: $tool"
+          done
           uid=$(docker exec smoke id -u)
           [ "$uid" = 1000 ] || { echo "::error::running as uid $uid, not 1000"; exit 1; }
+
+      # Logged out (a fresh container), the loop must be up in tmux "rc" and waiting
+      # for `claude auth login` rather than crashing or spinning.
+      - name: Check the Remote Control loop
+        run: |
+          docker exec smoke tmux has-session -t rc \
+            || { echo "::error::tmux session rc is not running"; exit 1; }
+          sleep 5
+          out=$(docker exec smoke tmux capture-pane -p -t rc)
+          echo "$out"
+          echo "$out" | grep -q "not logged in" \
+            || { echo "::error::rc loop did not report the missing login"; exit 1; }
 
       - name: Container log
         if: always()
